@@ -19,7 +19,7 @@
 </head>
 <body>
 <h1>make.fun 参赛签名</h1>
-<p class="muted">这个页面只做一件事：让你的币安钱包给参赛信息签个名。它不联网、不发送任何数据。签名只显示在你手机上，由你自己发给 Muse。签名 10 分钟内有效，签完请马上发给我。</p>
+<p class="muted">这个页面只做一件事：让你的币安钱包给参赛信息签个名。它不联网、不发送任何数据。签名只显示在你手机上，由你自己发给 Muse。签名 10 分钟内有效，签完请马上发给我。页面版本 v2.2。</p>
 <ol class="steps">
   <li>点「连接钱包」</li>
   <li>点「签名」，钱包会弹出窗口让你核对信息</li>
@@ -118,25 +118,18 @@ function localVerify(sigB58, msgBytes) {
   } catch (e) { return Promise.resolve(null); }
 }
 
-// ---- wallet discovery: Wallet Standard + injected provider fallback ----
+// ---- wallet discovery: injected provider only (window.solana) ----
+// 只用注入钱包：第一次成功的签名就是它签的，而且它连接后返回的地址就是
+// 实际签名的地址，不会“连上一个、签成另一个”。标准钱包路径已去掉。
 var found = [];
 var injectedSeen = false;
+var injectedWallet = null;
 function addWallet(w) {
   if (!w || found.indexOf(w) !== -1) return;
-  var chains = w.chains || [];
-  var hasSol = false;
-  for (var i = 0; i < chains.length; i++) {
-    if (chains[i] === "solana:mainnet" || chains[i].indexOf("solana:") === 0) hasSol = true;
-  }
-  if (!hasSol) return;
-  if (!w.features || !w.features["solana:signMessage"]) return;
   found.push(w);
   renderWallets();
 }
-// 币安内置浏览器不一定触发 Wallet Standard 的注册事件，但通常会注入
-// window.solana（老式注入钱包）。把它包成同一个样子来用。
-// 注意：注入钱包优先使用——第一次成功的签名就是它签的。
-var injectedWallet = null;
+// 币安内置浏览器会注入 window.solana（老式注入钱包）。把它包成统一的样子来用。
 function wrapInjected(p) {
   var name = "注入的 Solana 钱包";
   try {
@@ -179,36 +172,36 @@ function probeInjected() {
   }
 }
 function renderWallets() {
-  diagEl.textContent = "检测：注入钱包 window.solana：" + (injectedSeen ? "有" : "无") + "；标准钱包：" + found.length + " 个。";
+  diagEl.textContent = "检测：注入钱包 window.solana：" + (injectedSeen ? "有" : "无") + "。";
   if (found.length === 0) {
-    statusEl.innerHTML = "没检测到 Solana 钱包。请确认是在<span class='bad'>币安 App 的内置浏览器</span>里打开的这个页面，然后点「重新检测钱包」，或刷新重试。";
+    statusEl.innerHTML = "没检测到注入钱包。请确认是在<span class='bad'>币安 App 的内置浏览器</span>里打开的这个页面，然后点「重新检测钱包」，或刷新重试。";
     connectBtn.disabled = true;
     return;
   }
   var names = found.map(function (w) { return w.name || "未命名钱包"; }).join("、");
-  statusEl.innerHTML = "检测到钱包：<span class='ok'>" + names + "</span>。请点「连接钱包」。";
+  statusEl.innerHTML = "检测到钱包：<span class='ok'>" + names + "</span>（注入）。请点「连接钱包」，连上后核对地址是不是收款钱包。";
   connectBtn.disabled = false;
 }
+// 注入的钱包脚本可能比页面晚到：每 0.5 秒找一次，最多找 6 秒。
+var probeTries = 0;
 function detectAll() {
   probeInjected();
-  window.dispatchEvent(new Event("wallet-standard:app-ready"));
   renderWallets();
+  probeTries++;
+  if (!injectedWallet && probeTries < 12) setTimeout(detectAll, 500);
 }
-window.addEventListener("wallet-standard:register-wallet", function (e) { addWallet(e.detail); });
 detectAll();
-setTimeout(detectAll, 1500);
-setTimeout(renderWallets, 4000);
 retryBtn.onclick = function () {
   statusEl.textContent = "正在重新检测钱包……";
+  probeTries = 0;
   detectAll();
 };
 
 var wallet = null, account = null;
 connectBtn.onclick = function () {
-  if (found.length === 0) return;
-  wallet = injectedWallet || found[0];
-  var src = wallet === injectedWallet ? "注入" : "标准";
-  statusEl.textContent = "正在连接 " + (wallet.name || "钱包") + "（" + src + "）……";
+  if (!injectedWallet) return;
+  wallet = injectedWallet;
+  statusEl.textContent = "正在连接 " + (wallet.name || "钱包") + "（注入）……";
   wallet.features["solana:connect"].connect().then(function (res) {
     var accounts = res.accounts || wallet.accounts || [];
     for (var i = 0; i < accounts.length; i++) {
