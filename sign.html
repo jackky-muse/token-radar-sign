@@ -19,7 +19,7 @@
 </head>
 <body>
 <h1>make.fun 参赛签名</h1>
-<p class="muted">这个页面只做一件事：让你的币安钱包给参赛信息签个名。它不联网、不发送任何数据。签名只显示在你手机上，由你自己发给 Muse。签名 10 分钟内有效，签完请马上发给我。页面版本 v2.6。</p>
+<p class="muted">这个页面只做一件事：让你的币安钱包给参赛信息签个名。它不联网、不发送任何数据。签名只显示在你手机上，由你自己发给 Muse。签名 10 分钟内有效，签完请马上发给我。页面版本 v2.7。</p>
 <ol class="steps">
   <li>点「连接钱包」</li>
   <li>点「签名」，钱包会弹出窗口让你核对信息</li>
@@ -97,12 +97,14 @@ if (!message) {
   if (nm) document.getElementById("nonce").textContent = nm[1];
   // 严格校验：信息必须是 9 行、每行都对得上，少一行都不能签。
   // 换行一旦被吃掉，这里会直接拦住，不会再悄悄签错的东西。
+  // v2.7：Competition 和 Repo 不再只认 Token Radar，任何 make.fun 比赛、
+  // jackky-muse 名下的任何仓库都能签（钱包地址仍只认收款钱包）。
   var lines = message.split("\n");
   msgOk = lines.length === 9
     && lines[0] === "make.fun entry v1"
     && lines[1] === "Domain: make.fun"
-    && lines[2] === "Competition: token-radar-01"
-    && /^Repo: https:\/\/github\.com\/jackky-muse\/token-radar-v3$/.test(lines[3])
+    && /^Competition: [A-Za-z0-9][A-Za-z0-9_-]*$/.test(lines[2])
+    && /^Repo: https:\/\/github\.com\/jackky-muse\/[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(lines[3])
     && /^Commit: [0-9a-f]{40,64}$/.test(lines[4])
     && /^Transcripts: [0-9a-f]{64}$/.test(lines[5])
     && lines[6] === "Wallet: " + EXPECTED_WALLET
