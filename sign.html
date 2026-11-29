@@ -19,7 +19,7 @@
 </head>
 <body>
 <h1>make.fun 参赛签名</h1>
-<p class="muted">这个页面只做一件事：让你的币安钱包给参赛信息签个名。它不联网、不发送任何数据。签名只显示在你手机上，由你自己发给 Muse。签名 10 分钟内有效，签完请马上发给我。页面版本 v2.3。</p>
+<p class="muted">这个页面只做一件事：让你的币安钱包给参赛信息签个名。它不联网、不发送任何数据。签名只显示在你手机上，由你自己发给 Muse。签名 10 分钟内有效，签完请马上发给我。页面版本 v2.4。</p>
 <ol class="steps">
   <li>点「连接钱包」</li>
   <li>点「签名」，钱包会弹出窗口让你核对信息</li>
@@ -46,8 +46,37 @@
 "use strict";
 // 这个页面没有任何网络请求：没有 fetch，没有 XHR，没有外链脚本。
 var EXPECTED_WALLET = "ED4yswnoY4W5mNDZvz2fBLTHZ3D4pxyYo6jnmQ2C2Lcr";
+// ---- base64url decode (for ?m=): exact bytes, no newlines in the URL ----
+// 之前出过问题：链接里的 %0A 换行在传到币安浏览器时会被吃掉，页面签到的
+// 是挤成一行的信息，服务器不认。所以现在链接改用 base64url 传完整信息，
+// 里面没有任何换行，传过去不会丢。
+var B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+function base64urlDecode(s) {
+  s = s.replace(/=+$/, "");
+  var bytes = [];
+  var acc = 0, nbits = 0;
+  for (var i = 0; i < s.length; i++) {
+    var v = B64.indexOf(s[i]);
+    if (v < 0) return null;
+    acc = (acc << 6) | v;
+    nbits += 6;
+    if (nbits >= 8) {
+      nbits -= 8;
+      bytes.push((acc >> nbits) & 255);
+    }
+  }
+  return new Uint8Array(bytes);
+}
 var params = new URLSearchParams(location.search);
-var message = params.get("message");
+var message = null;
+var mParam = params.get("m");
+if (mParam) {
+  try {
+    var dec = base64urlDecode(mParam);
+    if (dec) message = new TextDecoder().decode(dec);
+  } catch (e) { message = null; }
+}
+if (!message) message = params.get("message"); // 旧链接兼容
 var msgEl = document.getElementById("msg");
 var statusEl = document.getElementById("status");
 var diagEl = document.getElementById("diag");
@@ -58,6 +87,7 @@ var sigEl = document.getElementById("sig");
 var copyBtn = document.getElementById("copyBtn");
 var noteEl = document.getElementById("note");
 
+var msgOk = false;
 if (!message) {
   msgEl.textContent = "链接里没有参赛信息。请用 Muse 给你的完整链接打开。";
 } else {
@@ -65,6 +95,25 @@ if (!message) {
   document.getElementById("msglen").textContent = new TextEncoder().encode(message).length;
   var nm = message.match(/^Nonce: ([A-Za-z0-9]+)$/m);
   if (nm) document.getElementById("nonce").textContent = nm[1];
+  // 严格校验：信息必须是 9 行、每行都对得上，少一行都不能签。
+  // 换行一旦被吃掉，这里会直接拦住，不会再悄悄签错的东西。
+  var lines = message.split("\n");
+  msgOk = lines.length === 9
+    && lines[0] === "make.fun entry v1"
+    && lines[1] === "Domain: make.fun"
+    && lines[2] === "Competition: token-radar-01"
+    && /^Repo: https:\/\/github\.com\/jackky-muse\/token-radar-v3$/.test(lines[3])
+    && /^Commit: [0-9a-f]{64}$/.test(lines[4])
+    && /^Transcripts: [0-9a-f]{64}$/.test(lines[5])
+    && lines[6] === "Wallet: " + EXPECTED_WALLET
+    && /^Nonce: [A-Za-z0-9]{8,64}$/.test(lines[7])
+    && /^Issued At: \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(lines[8]);
+  if (!msgOk) {
+    msgEl.textContent = "链接里的参赛信息不完整（换行可能在打开时被吃掉了），不能签。请关掉这个页面，用 Muse 刚发的新链接重新打开。";
+    statusEl.innerHTML = "<span class='bad'>信息不完整，签名已禁用。</span>请用 Muse 发的最新链接重新打开本页。";
+    connectBtn.disabled = true;
+    signBtn.disabled = true;
+  }
 }
 
 // ---- base58 (Bitcoin alphabet) ----
@@ -189,7 +238,7 @@ function renderWallets() {
   }
   var names = found.map(function (w) { return w.name || "未命名钱包"; }).join("、");
   statusEl.innerHTML = "检测到钱包：<span class='ok'>" + names + "</span>（注入）。请点「连接钱包」，连上后核对地址是不是收款钱包。";
-  connectBtn.disabled = false;
+  connectBtn.disabled = !msgOk;
 }
 // 注入的钱包脚本可能比页面晚到：每 0.5 秒找一次，最多找 6 秒。
 var probeTries = 0;
@@ -208,7 +257,7 @@ retryBtn.onclick = function () {
 
 var wallet = null, account = null;
 connectBtn.onclick = function () {
-  if (!injectedWallet) return;
+  if (!injectedWallet || !msgOk) return;
   wallet = injectedWallet;
   statusEl.textContent = "正在连接 " + (wallet.name || "钱包") + "（注入）……";
   wallet.features["solana:connect"].connect().then(function (res) {
@@ -229,7 +278,7 @@ connectBtn.onclick = function () {
 };
 
 signBtn.onclick = function () {
-  if (!wallet || !account || !message) return;
+  if (!wallet || !account || !message || !msgOk) return;
   signBtn.disabled = true;
   statusEl.textContent = "请在钱包弹窗里核对信息，确认签名……";
   var bytes = new TextEncoder().encode(message);
