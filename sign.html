@@ -28,7 +28,7 @@
 
 <h2>要签的参赛信息（请核对，一字不差）</h2>
 <pre id="msg">正在读取链接里的参赛信息……</pre>
-<p class="muted">字节数：<span id="msglen">-</span> ｜ 收款钱包：<span id="wallet">ED4yswnoY4W5mNDZvz2fBLTHZ3D4pxyYo6jnmQ2C2Lcr</span></p>
+<p class="muted">字节数：<span id="msglen">-</span> ｜ 本次 Nonce：<span id="nonce">-</span>（须和 Muse 发的一致） ｜ 收款钱包：<span id="wallet">ED4yswnoY4W5mNDZvz2fBLTHZ3D4pxyYo6jnmQ2C2Lcr</span></p>
 
 <h2>钱包</h2>
 <p id="status">正在检测钱包……请在币安 App 的内置浏览器里打开这个页面。</p>
@@ -63,6 +63,8 @@ if (!message) {
 } else {
   msgEl.textContent = message;
   document.getElementById("msglen").textContent = new TextEncoder().encode(message).length;
+  var nm = message.match(/^Nonce: ([A-Za-z0-9]+)$/m);
+  if (nm) document.getElementById("nonce").textContent = nm[1];
 }
 
 // ---- base58 (Bitcoin alphabet) ----
@@ -83,6 +85,38 @@ function base58Encode(bytes) {
   for (var m = digits.length - 1; m >= 0; m--) out += B58[digits[m]];
   return out;
 }
+function base58Decode(s) {
+  var bytes = [0];
+  for (var i = 0; i < s.length; i++) {
+    var carry = B58.indexOf(s[i]);
+    if (carry < 0) return null;
+    for (var j = 0; j < bytes.length; j++) {
+      carry += bytes[j] * 58;
+      bytes[j] = carry & 255;
+      carry >>= 8;
+    }
+    while (carry > 0) { bytes.push(carry & 255); carry >>= 8; }
+  }
+  var out = new Uint8Array(bytes.length);
+  for (var k = 0; k < bytes.length; k++) out[k] = bytes[bytes.length - 1 - k];
+  var pad = 0;
+  while (pad < s.length && s[pad] === "1") pad++;
+  var res = new Uint8Array(pad + out.length);
+  res.set(out, pad);
+  return res;
+}
+// 签完后本地校验一次：签名是不是这个钱包地址签的。不通过就别发，直接重签。
+function localVerify(sigB58, msgBytes) {
+  if (!window.crypto || !crypto.subtle) return Promise.resolve(null);
+  try {
+    var pub = base58Decode(EXPECTED_WALLET);
+    var sig = base58Decode(sigB58);
+    if (!pub || pub.length !== 32 || !sig || sig.length !== 64) return Promise.resolve(null);
+    return crypto.subtle.importKey("raw", pub, { name: "Ed25519" }, false, ["verify"])
+      .then(function (key) { return crypto.subtle.verify({ name: "Ed25519" }, key, sig, msgBytes); })
+      .catch(function () { return null; });
+  } catch (e) { return Promise.resolve(null); }
+}
 
 // ---- wallet discovery: Wallet Standard + injected provider fallback ----
 var found = [];
@@ -101,6 +135,8 @@ function addWallet(w) {
 }
 // 币安内置浏览器不一定触发 Wallet Standard 的注册事件，但通常会注入
 // window.solana（老式注入钱包）。把它包成同一个样子来用。
+// 注意：注入钱包优先使用——第一次成功的签名就是它签的。
+var injectedWallet = null;
 function wrapInjected(p) {
   var name = "注入的 Solana 钱包";
   try {
@@ -136,7 +172,9 @@ function probeInjected() {
     var p = cands[i];
     if (p && typeof p.signMessage === "function") {
       injectedSeen = true;
-      addWallet(wrapInjected(p));
+      var w = wrapInjected(p);
+      injectedWallet = w;
+      addWallet(w);
     }
   }
 }
@@ -168,8 +206,9 @@ retryBtn.onclick = function () {
 var wallet = null, account = null;
 connectBtn.onclick = function () {
   if (found.length === 0) return;
-  wallet = found[0];
-  statusEl.textContent = "正在连接 " + (wallet.name || "钱包") + "……";
+  wallet = injectedWallet || found[0];
+  var src = wallet === injectedWallet ? "注入" : "标准";
+  statusEl.textContent = "正在连接 " + (wallet.name || "钱包") + "（" + src + "）……";
   wallet.features["solana:connect"].connect().then(function (res) {
     var accounts = res.accounts || wallet.accounts || [];
     for (var i = 0; i < accounts.length; i++) {
@@ -196,8 +235,21 @@ signBtn.onclick = function () {
     var sig = base58Encode(res.signature);
     sigEl.value = sig;
     copyBtn.disabled = false;
-    noteEl.innerHTML = "<span class='ok'>签名完成。</span>请把上面这串签名发给 Muse，10 分钟内有效，马上发。";
-    statusEl.textContent = "已签名。";
+    noteEl.innerHTML = "<span class='ok'>签名完成。</span>正在本地校验……";
+    statusEl.textContent = "已签名，正在本地校验……";
+    localVerify(sig, bytes).then(function (ok) {
+      if (ok === true) {
+        noteEl.innerHTML = "<span class='ok'>签名完成，本地校验通过：就是这个钱包签的。</span>请把上面这串签名发给 Muse，10 分钟内有效，马上发。";
+        statusEl.textContent = "已签名，校验通过。";
+      } else if (ok === false) {
+        noteEl.innerHTML = "<span class='bad'>本地校验没通过：这个签名和收款钱包对不上，别发。请点「重新检测钱包」，确认连接的是收款钱包，再签一次。</span>";
+        statusEl.innerHTML = "<span class='bad'>签名和收款钱包对不上，请重新连接再签。</span>";
+        signBtn.disabled = false;
+      } else {
+        noteEl.innerHTML = "<span class='ok'>签名完成。</span>（这台浏览器不支持本地校验，直接发给 Muse 就好。）请把上面这串签名发给 Muse，10 分钟内有效，马上发。";
+        statusEl.textContent = "已签名。";
+      }
+    });
   }).catch(function (err) {
     signBtn.disabled = false;
     statusEl.innerHTML = "<span class='bad'>签名失败或已取消：</span>" + (err && err.message ? err.message : err);
