@@ -19,7 +19,7 @@
 </head>
 <body>
 <h1>make.fun 参赛签名</h1>
-<p class="muted">这个页面只做一件事：让你的币安钱包给参赛信息签个名。它不联网、不发送任何数据。签名只显示在你手机上，由你自己发给 Muse。签名 10 分钟内有效，签完请马上发给我。页面版本 v2.5。</p>
+<p class="muted">这个页面只做一件事：让你的币安钱包给参赛信息签个名。它不联网、不发送任何数据。签名只显示在你手机上，由你自己发给 Muse。签名 10 分钟内有效，签完请马上发给我。页面版本 v2.6。</p>
 <ol class="steps">
   <li>点「连接钱包」</li>
   <li>点「签名」，钱包会弹出窗口让你核对信息</li>
@@ -191,20 +191,12 @@ function wrapInjected(p) {
     accounts: [],
     features: {
       "solana:connect": { connect: function () {
-        var doConnect = function () {
-          return p.connect().then(function (res) {
-            var pk = (res && res.publicKey) || p.publicKey;
-            var addr = pk ? pk.toString() : "";
-            return { accounts: [{ address: addr }] };
-          });
-        };
-        // 先断开再重连：防止钱包记住旧账户，出现“连接显示一个地址、签名用另一个”的情况。
-        try {
-          if (typeof p.disconnect === "function") {
-            return Promise.resolve(p.disconnect()).then(doConnect, doConnect);
-          }
-        } catch (e) {}
-        return doConnect();
+        // 直接连接，不先断开：断开再连在币安内置浏览器里会让连接挂住。
+        return p.connect().then(function (res) {
+          var pk = (res && res.publicKey) || p.publicKey;
+          var addr = pk ? pk.toString() : "";
+          return { accounts: [{ address: addr }] };
+        });
       } },
       "solana:signMessage": { signMessage: function (input) {
         return p.signMessage(input.message).then(function (res) {
